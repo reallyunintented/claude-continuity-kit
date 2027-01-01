@@ -25,7 +25,7 @@ Both are *continuity* problems — state not surviving the gap between sessions.
 
 1. **Shortcut rule** (`claude-md.snippet.md`, §1-2) — `verify first` / `source please` at the start of a turn becomes a documented override: Claude is instructed to re-read the authoritative source before answering. User-side kill-switch.
 2. **Skill** (`skills/writing-memory/SKILL.md`) — structured checklist Claude walks before writing or asserting from memory.
-3. **Hook — `hooks/memory-guard.sh`** (PreToolUse) — fires on any `Write`/`Edit` to `~/.claude/projects/*/memory/`, emits the checklist to stderr.
+3. **Hook — `hooks/memory-guard.sh`** (PreToolUse) — fires on any `Write`/`Edit` to `~/.claude/projects/*/memory/` and gives Claude the checklist. Claude reads it together with the write's result, so it reviews the entry it just wrote.
 4. **Hook — `hooks/session-reminder.sh`** (SessionStart) — front-loads memory discipline at the start of every session.
 5. **Optional — `/verify` slash command** (`commands/verify.md`) — shorter alternative to typing `verify first`.
 
@@ -33,8 +33,8 @@ Both are *continuity* problems — state not surviving the gap between sessions.
 
 6. **Behavior rule** (`claude-md.snippet.md`, §3) — defines *when* Claude should write a handoff without being asked (trigger phrases, close-points, wait-states) and *what* the handoff must contain.
 7. **Skill** (`skills/writing-handoff/SKILL.md`) — structured format for the handoff file itself so it's execution-oriented and resumes cleanly.
-8. **Hook — `hooks/handoff-surface.sh`** (SessionStart) — finds the most recent `~/.claude/plans/handoff-*.md` and, if fresh (< 14 days by default), emits it as additional context at the start of the next session.
-9. **Hook — `hooks/session-snapshot.sh`** (SessionEnd) — automatically writes a git-state snapshot when the session exits. Captures branch, uncommitted changes, last five commits, and plans on disk. Skips silently if a `/handoff` was already written in the last 30 minutes.
+8. **Hook — `hooks/handoff-surface.sh`** (SessionStart) — finds the most recent `~/.claude/plans/handoff-*.md` and, if fresh (< 14 days by default), emits it as additional context at the start of the next session. It also shows this directory's own snapshot, if there is one.
+9. **Hook — `hooks/session-snapshot.sh`** (SessionEnd) — automatically writes a git-state snapshot when the session exits. Captures branch, uncommitted changes, last five commits, and plans on disk. Keeps one file per directory and never touches a `/handoff` file.
 10. **Optional — `/handoff` slash command** (`commands/handoff.md`) — manual trigger for writing a handoff at an unambiguous close-point.
 
 Each lever is independent. Using both halves together gives defence in depth: hooks are the ratchet (harness-enforced), skills are the structured reasoning, rules and slash commands are your manual overrides.
@@ -102,13 +102,13 @@ Run the included test:
 ./test.sh
 ```
 
-Fourteen scenarios should pass: memory hook emits on auto-memory paths and stays silent otherwise, doesn't crash on malformed JSON or empty input, session-reminder emits at SessionStart, handoff-surface surfaces fresh handoffs and stays silent for missing/empty/stale/irrelevant conditions, session-snapshot writes a file on exit, includes git info, skips when a fresh handoff exists, and produces no stderr output.
+All 26 scenarios should pass. They check that each hook writes where Claude can read it, that snapshots stay within their own directory and never replace a handoff, and that every skill and command has a description.
 
 End-to-end in a Claude Code session:
 
 - Both new skills should appear in the session's available skills list (`writing-memory`, `writing-handoff`).
 - Start a session: the `[memory-kit]` and `[handoff-kit]` banners should appear as SessionStart context (handoff banner only if a fresh handoff file exists).
-- Ask Claude to update anything under `~/.claude/projects/<project>/memory/`: the `[memory-guard]` checklist should appear before the write.
+- Ask Claude to update anything under `~/.claude/projects/<project>/memory/`: Claude should receive the `[memory-guard]` checklist with the result of the write.
 - Type `verify first` at the start of a turn: Claude should re-read the relevant source file instead of answering from memory.
 - Type `/handoff` at a close-point: Claude should write a handoff file to `~/.claude/plans/handoff-YYYY-MM-DD-<topic>.md`.
 - Exit the session: `session-snapshot.sh` should write a snapshot to `~/.claude/plans/`. Start a new session: the snapshot (or handoff) should be surfaced as additional context.
@@ -119,7 +119,7 @@ The handoff half has three modes. You can run any one of them or combine them.
 
 ### Autopilot (set and forget)
 
-Install `session-snapshot.sh` and forget it. Every time a session exits, a file like `handoff-2026-04-24-main.md` appears in `~/.claude/plans/`. The next time you start Claude Code, `handoff-surface.sh` reads it and injects its contents as additional context before your first message.
+Install `session-snapshot.sh` and forget it. Every time a session exits, `snapshot-<id>.md` in `~/.claude/plans/` is replaced with the current state of that directory. The next time you start Claude Code there, `handoff-surface.sh` reads it and injects its contents as additional context before your first message.
 
 You do nothing. You just get orientation.
 
@@ -129,7 +129,7 @@ The snapshot is deliberately shallow — git branch, uncommitted changes, last f
 
 Type `/handoff` (or say "wrap up", "done for now") at any genuine close-point. Claude uses the `writing-handoff` skill to produce a reasoning-rich handoff file: what was decided, what was rejected, what the next action is, what not to do. This is the high-quality path.
 
-When you exit shortly after running `/handoff`, the `session-snapshot.sh` hook detects that a handoff was written in the last 30 minutes and skips writing a snapshot — so you always get the richer of the two.
+Exiting afterwards still writes a snapshot, in its own file. The next session gets both: the handoff first, then the snapshot.
 
 ### Hybrid (recommended)
 
@@ -166,7 +166,7 @@ Then remove the corresponding entries from `~/.claude/settings.json` and the cor
 
 ## Notes & caveats
 
-- **It's a ratchet, not a solve.** Even with everything installed, Claude can still drift. The point is to make the default behavior better and make drift visible earlier, not to prevent every failure. The hook stderr reminders are only useful if someone (you or Claude) notices them.
+- **It's a ratchet, not a solve.** Even with everything installed, Claude can still drift. The point is to make the default behavior better and make drift visible earlier, not to prevent every failure. The reminders are only useful if Claude acts on them.
 - **Hook schema assumption.** `memory-guard.sh` reads `tool_input.file_path` from the JSON Claude Code sends to `PreToolUse` hooks. If a future Claude Code version changes that schema, the hook silently stops matching — no false positives, just quiet. If the kit starts feeling less effective after a Claude Code update, run `./test.sh` first, then inspect what Claude Code actually sends to hooks.
 - **Handoff judgment is imperfect.** The hook surfaces handoffs when they exist; the skill structures them well when Claude decides to write one. But deciding to write one in the first place is still Claude's judgment call. Use `/handoff` or an explicit trigger phrase ("wrap up") when you want to be sure.
 - **Skill visibility.** Skills are listed in the "available skills" system-reminder. If you install mid-session and a skill doesn't appear, restart Claude Code.
@@ -175,7 +175,7 @@ Then remove the corresponding entries from `~/.claude/settings.json` and the cor
 - **Co-existing hooks.** If you already have `PreToolUse` / `SessionStart` hooks configured, merge the new entries into your existing arrays rather than replacing them — Claude Code runs all matching hooks in order.
 - **Hook overhead.** Each hook is small (jq call for memory-guard, find call for handoff-surface, bash printf for session-reminder). Budget single-digit milliseconds per invocation.
 - **Stale handoffs get suppressed.** `handoff-surface.sh` hides handoffs older than `HANDOFF_MAX_AGE_DAYS` (default 14). Override via env var. After a handoff is executed or superseded, delete the file so it doesn't resurface.
-- **Snapshots are orientation, not handoffs.** `session-snapshot.sh` captures git state — branch, uncommitted changes, last five commits. It does not know what was discussed, decided, or rejected in the session. For context-rich handoffs, use `/handoff` explicitly. The two coexist: the 30-minute guard ensures a deliberate `/handoff` is never silently overwritten by a snapshot.
+- **Snapshots are orientation, not handoffs.** `session-snapshot.sh` captures git state — branch, uncommitted changes, last five commits. It does not know what was discussed, decided, or rejected in the session. For context-rich handoffs, use `/handoff` explicitly. The two coexist in separate files, so a snapshot can never overwrite or hide a handoff. Handoffs are not tied to a directory: a pending one surfaces in every project until you delete it.
 - **No cross-machine sync.** `~/.claude/plans/` and `~/.claude/projects/*/memory/` are local directories. If you switch machines mid-project, these don't travel by default. Sync them with your dotfiles repo if you want that.
 
 ## How this came to be

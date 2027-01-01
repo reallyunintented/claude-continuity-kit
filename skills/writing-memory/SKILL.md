@@ -1,3 +1,8 @@
+---
+name: writing-memory
+description: Use before writing, editing, or deleting a file under ~/.claude/projects/*/memory/, and before stating a claim from memory about a project, the user, or system state. Checklist that keeps memory entries verified, minimal, and current.
+---
+
 # writing-memory
 
 Use this skill whenever about to Write, Edit, or delete a file under `~/.claude/projects/*/memory/`, or when about to assert a memory-sourced claim about a project, user trait, or system state in a response.
