@@ -2,6 +2,21 @@
 
 All notable changes to claude-continuity-kit (previously claude-memory-kit). Format loosely based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Semver-ish: pre-1.0, minor bumps for new features, patches for fixes.
 
+## [0.5.0] — 2027-01-01
+
+### Fixed
+- **The reminders never reached Claude.** All three hooks wrote to stderr, which Claude Code does not show to Claude when a hook exits 0. The `SessionStart` hooks now use stdout and `memory-guard.sh` returns `additionalContext`. The old tests missed this because they merged both streams.
+- A snapshot could overwrite a deliberate handoff named after the branch, or hide an older one by being newer. Snapshots now have their own file per directory.
+- Snapshots no longer surface in other projects.
+- Git info was missing from snapshots taken on a detached HEAD.
+- `handoff-surface.sh` used GNU-only `find -printf` and stayed silent on macOS.
+- `writing-memory` had no frontmatter, so Claude saw no description of when to use it.
+
+### Changed
+- The `memory-guard` checklist asks Claude to check the entry it just wrote, because that is when Claude reads it.
+
+**Upgrading:** run `./install.sh` again. `settings.json` needs no changes.
+
 ## [0.4.0] — 2026-04-24
 
 ### Added
